@@ -10,20 +10,53 @@ on your machine.
 
 ## Status
 
-Early MVP. Search is currently keyword-overlap, not embeddings — good enough
-for a few hundred notes, with vector search planned once the core is proven
-out. The `serve` command speaks a minimal JSON-line protocol as a stand-in
-for full MCP (JSON-RPC 2.0 + tools/list + tools/call) — swap it in once the
-storage layer is stable.
+MVP with all core pieces working:
+
+- **Search** is TF-IDF cosine similarity over the note corpus, computed at
+  query time, with a recency-decay factor (30-day half-life) so stale notes
+  don't permanently outrank fresh, equally-relevant ones. This is classic
+  lexical vector search, not a neural embedding model — it's fully offline
+  with zero dependencies and no model download. Swap in a real embedding
+  model later if the corpus grows large enough that semantic (not just
+  lexical) matching starts to matter.
+- **MCP server** (`memory serve`) speaks JSON-RPC 2.0 over stdio with
+  `initialize`, `tools/list`, and `tools/call`, exposing `memory_save`,
+  `memory_query`, and `memory_list` as tools any MCP-compatible agent host
+  can discover and call directly.
+- **Auto-save** happens two ways: an agent can call the `memory_save` MCP
+  tool proactively mid-session, and `memory hook install` wires a git
+  `post-commit` hook that records every commit message automatically —
+  so context accumulates even if the agent never calls the tool itself.
+- **Note expiry**: `memory prune --older-than-days N` deletes notes past a
+  given age; search scoring also decays relevance by age so old notes
+  naturally fade before you prune them.
 
 ## Usage
 
 ```sh
-memory init                       # create .memory/ in the current project
+memory init                          # create .memory/ in the current project
 memory save "decided not to mock the DB in integration tests"
-memory query "database tests"     # returns relevant notes, most relevant first
-memory list                       # dump everything
-memory serve                      # stdio JSON-line server for agent integration
+memory query "database tests"        # TF-IDF + recency-ranked results
+memory list                          # dump everything
+memory prune --older-than-days 180   # delete notes older than N days
+memory serve                         # MCP server (JSON-RPC 2.0) over stdio
+memory hook install                  # auto-save git commit messages as notes
+```
+
+### Connecting to an MCP-compatible agent
+
+Point your agent host at the binary as a stdio MCP server, e.g. in Claude
+Code's MCP config:
+
+```json
+{
+  "mcpServers": {
+    "agent-memory": {
+      "command": "/path/to/memory",
+      "args": ["serve"]
+    }
+  }
+}
 ```
 
 ## Why local and offline
@@ -42,10 +75,12 @@ cargo build --release
 
 ## Roadmap
 
-- [ ] Real embedding-based search (swap keyword overlap once corpus grows)
-- [ ] Full MCP protocol (JSON-RPC 2.0, tools/list, tools/call)
-- [ ] Agent auto-save hooks (agent writes facts as it works, not just on request)
-- [ ] Note expiry / relevance decay for stale decisions
+- [x] TF-IDF vector search with recency decay (swapped out keyword overlap)
+- [x] MCP protocol (JSON-RPC 2.0, tools/list, tools/call)
+- [x] Auto-save via MCP tool calls + git post-commit hook
+- [x] Note expiry (`memory prune`) and relevance decay for stale decisions
+- [ ] Real neural embeddings for semantic (not just lexical) search
+- [ ] Hooks for other VCS / editors beyond git post-commit
 
 ## License
 
